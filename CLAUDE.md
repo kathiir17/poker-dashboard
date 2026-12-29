@@ -8,6 +8,7 @@ A poker night dashboard for the Sivanehru family and friends: leaderboard, sessi
 - `index.html`: the app (inline CSS + vanilla JS): all screens and rendering.
 - `stats.js`: pure calculations (no DOM, no database): session selection, player stats, running totals, rivals, headlines, awards. A plain script, so its functions are globals.
 - `db.js`: the only file that talks to the database (Firebase Firestore, SDK loaded from Google's CDN).
+- `kdot.html`: More → Kdot session tracking. Standalone hand and all-in notes; shares no code with the app and saves only to the browser's localStorage (never Firestore).
 - `test.html`: checks `stats.js` against the live data (read-only), plus made-up cases. Open http://localhost:8000/test.html. Current-season and All-time checks use the data as of 7 Nov 2026 (`asOf`), so they never go stale.
 
 ## Running and deploying
