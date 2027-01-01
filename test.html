@@ -42,11 +42,11 @@ function check(label,actual,expected){
     <span>${label}${same?'':` — got <b>${JSON.stringify(actual)}</b>, expected <b>${JSON.stringify(expected)}</b>`}</span></div>`);
 }
 const by=(list,name)=>list.find(p=>p.name===name);
-// The data as it stood at the end of `date` (DD/MM/YYYY): Chapter 2 seasons after `lastSeason` and
+// The data as it stood at the end of `date` (DD/MM/YYYY), when Chapter 2 was live: later chapters, Chapter 2 seasons after `lastSeason` and
 // sessions dated later are left out, so checks on it never change as new sessions are played.
 function asOf(D,date,lastSeason){
   const t=dayNum(date);
-  return {...D,activeSeasonNumber:lastSeason,eras:Object.fromEntries(Object.entries(D.eras).map(([id,e])=>[id,{...e,
+  return {...D,activeSeasonNumber:lastSeason,eras:Object.fromEntries(Object.entries(D.eras).filter(([id])=>chapterOf(id)<=2).map(([id,e])=>[id,{...e,
     seasons:e.seasons.filter(se=>id!=='era-2'||se.number<=lastSeason).map(se=>({...se,sessions:se.sessions.filter(s=>dayNum(s.date)<=t)}))}]))};
 }
 
@@ -158,6 +158,9 @@ async function run(){
    check('Full House can be nobody',seasonAwards(d,'era-2',1).some(a=>a.type==='fullHouse'),false);}
   {const d=fake([{A:5,B:-5}],[{A:5,B:-5}]);
    check('Older season locked, newest leading',[seasonAwards(d,'era-2',1)[0].status,seasonAwards(d,'era-2',2)[0].status],['locked','leading']);}
+  {const d=fake([{A:5,B:-5}]);d.eras['era-3']={seasons:[{...d.eras['era-2'].seasons[0]}]};
+   check('New chapter: the old chapter locks, the new one leads and lists first',[seasonAwards(d,'era-2',1)[0].status,seasonAwards(d,'era-3',1)[0].status,allAwards(d)[0].chapter],['locked','leading',3]);
+   check('New chapter counts in All time',selectSessions(d,'all',-1).map(s=>s.chapter),[2,3]);}
   {const d=fake([{A:5,B:-5,C:0}],[]);
    check('Empty season (just started) has no awards',seasonAwards(d,'era-2',2),[]);}
 

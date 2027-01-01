@@ -501,7 +501,7 @@ const PAL=Object.fromEntries(PALETTE.map(c=>[c.id,c]));
 const DEFAULT_COLOURS={Ami:'red',Kathiir:'jade',Sanj:'orange',Aaron:'violet',Varunn:'blue',Vittu:'navy',Ari:'oxblood'};
 let COLOURS={};   // resolved player name → colour id (see resolveColours)
 
-// Everyone who has ever played (players list + every session in both chapters), plus `extra` names
+// Everyone who has ever played (players list + every session in every chapter), plus `extra` names
 function allPlayerNames(extra=[]){
   const set=new Set([...DATA.players,...extra]);
   Object.values(DATA.eras).forEach(e=>e.seasons.forEach(se=>se.sessions.forEach(s=>s.results.forEach(r=>set.add(r.player)))));
@@ -564,8 +564,8 @@ function icon(n){return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">$
 
 // ══════════════ STATE ══════════════
 // All database access goes through window.DB (db.js); nothing here talks to Firebase.
-let DATA=null;        // from DB.loadAll(): {activeSeasonNumber, eras:{'era-1':{...}, 'era-2':{...}}, players:[names]}
-let VIEW='era-2';     // 'era-2' (Chapter 2) | 'era-1' (Chapter 1, read-only) | 'all' (both pooled, read-only)
+let DATA=null;        // from DB.loadAll(): {activeSeasonNumber, eras:{'era-1':{...}, 'era-2':{...}, …}, players:[names]}
+let VIEW='all';       // a chapter ('era-3' = Chapter 3; only the newest is editable) | 'all' (pooled, read-only)
 let seasons=[];       // seasons shown in the current VIEW: [{id, name, number, sessions:[{id, seq, name, date, results}]}]
 let curSeason=0;      // index into seasons, or -1 for "All time"
 let TAB='lb';
@@ -579,7 +579,7 @@ async function init(){
   try{DATA=await DB.loadAll();}
   catch(e){console.error(e);showLoadError("Couldn't load data. Check your connection and refresh.");return;}
   COLOURS=resolveColours();
-  setView('era-2');
+  setView(liveId());
   showA2hsHint();
 }
 // db.js is a module and loads after this script, so wait for its "db-ready" event.
@@ -590,7 +590,10 @@ function startWhenDbReady(){
   window.addEventListener('db-ready',init,{once:true});
   setTimeout(()=>{if(!window.DB)showLoadError("Couldn't reach the database. Check your connection and refresh.");},15000);
 }
-function era2(){return DATA.eras['era-2'];}
+// The live chapter is the newest one; older chapters are archived (read-only)
+function liveId(){return liveEraId(DATA);}
+function liveEra(){return DATA.eras[liveId()];}
+function chapterName(eraId){return 'Chapter '+chapterOf(eraId);}
 function saveFailed(e){
   console.error(e);
   toast(e&&e.code==='permission-denied'?'Rejected. Refresh and check the details':'Save failed. Check your connection');
@@ -599,7 +602,7 @@ const DATE_RE=/^[0-3][0-9]\/[01][0-9]\/20[0-9][0-9]$/;
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),2200);}
 
 // ══════════════ SEASON BAR ══════════════
-// Switch between Chapter 2 (era-2), Chapter 1 (era-1) and All time (both pooled).
+// Switch between the chapters and All time (every chapter pooled).
 function setView(v){
   pointView(v);
   scorerResult=null; editIdx=null;
@@ -609,19 +612,19 @@ function setView(v){
 function pointView(v){
   VIEW=v;
   if(v==='all'){
-    // pooled read-only view; Chapter 1 season names are prefixed so History can tell them apart
-    seasons=[...DATA.eras['era-1'].seasons.map(s=>({...s,name:'Chapter 1 '+s.name})),...era2().seasons];
+    // pooled read-only view; archived chapters' season names are prefixed so History can tell them apart
+    seasons=eraIds(DATA).flatMap(id=>id===liveId()?DATA.eras[id].seasons:DATA.eras[id].seasons.map(s=>({...s,name:chapterName(id)+' '+s.name})));
     curSeason=-1;
   }else{
     seasons=DATA.eras[v].seasons;
-    curSeason=v==='era-2'?seasons.findIndex(s=>s.number===DATA.activeSeasonNumber):seasons.length-1;
+    curSeason=v===liveId()?seasons.findIndex(s=>s.number===DATA.activeSeasonNumber):seasons.length-1;
   }
 }
 
 // ── Chapter / Season pickers ──
 // Each picker is a button; tapping it drops a themed list down beneath it.
 // openPicker says which list is open ('chapter' | 'season' | null).
-const CHAPTERS=[['all','All time'],['era-1','Chapter 1'],['era-2','Chapter 2']];
+const viewName=v=>v==='all'?'All time':chapterName(v);
 let openPicker=null;
 // items: [{value, label, on, current}] or {sep:true} or {value, label, action:true}
 function picker(id,label,value,items,alignRight){
@@ -641,6 +644,7 @@ function togglePicker(id){
 function closePicker(){if(!openPicker)return;const id=openPicker;openPicker=null;renderSeasonBar();document.getElementById('picker-'+id)?.focus();}
 function choosePicker(id,v){
   openPicker=null;
+  if(id==='chapter'&&v==='new'){renderSeasonBar();newChapter();return;}
   if(id==='chapter'){setView(v);return;}
   if(v==='new'){renderSeasonBar();newSeason();return;}
   switchSeason(v);
@@ -659,15 +663,15 @@ document.addEventListener('keydown',e=>{
 function renderSeasonBar(){
   const allTime=isAllTime();
   const s=allTime?null:seasons[curSeason];
-  const live=VIEW==='era-2';
-  const chapterItems=CHAPTERS.map(([v,l])=>({value:v,label:l,on:VIEW===v,current:v==='era-2'}));
+  const live=VIEW===liveId();
+  const chapterItems=['all',...eraIds(DATA)].map(v=>({value:v,label:viewName(v),on:VIEW===v,current:v===liveId()}));
+  if(live)chapterItems.push({sep:true},{value:'new',label:'New chapter',action:true});
   // In the pooled All time view there's only one choice, so the Season picker is disabled
   const seasonItems=VIEW==='all'?null:[
     {value:-1,label:'All seasons',on:allTime},
     ...seasons.map((se,i)=>({value:i,label:se.name,on:i===curSeason,current:live&&se.number===DATA.activeSeasonNumber})),
     ...(live?[{sep:true},{value:'new',label:'New season',action:true}]:[])];
-  const chapterName=CHAPTERS.find(([v])=>v===VIEW)[1];
-  let html=`<div class="pickers">${picker('chapter','Chapter',chapterName,chapterItems)}${picker('season','Season',allTime?'All seasons':s.name,seasonItems,true)}</div>`;
+  let html=`<div class="pickers">${picker('chapter','Chapter',viewName(VIEW),chapterItems)}${picker('season','Season',allTime?'All seasons':s.name,seasonItems,true)}</div>`;
   // Dim the page behind an open list; tapping the dim closes it
   document.getElementById('dd-dim').hidden=!openPicker;
   document.getElementById('season-bar').innerHTML=html;
@@ -704,20 +708,38 @@ function confirmSheet({title,body,ok,cancel='Cancel',dismiss=false}){
   return choiceSheet({title,body,dismiss,buttons:[{label:cancel,value:false},{label:ok,value:true,main:true}]});
 }
 
+// Start the next chapter at Season 1. The chapter before it becomes read-only.
+async function newChapter(){
+  if(busy||!DATA)return;
+  const cur=chapterOf(liveId()),n=cur+1;
+  const ok=await confirmSheet({title:`Start Chapter ${n}?`,
+    body:`Chapter ${n} becomes the current chapter, starting at Season 1, and new sessions go into it. Chapter ${cur} keeps its results but is archived, so its sessions can no longer be edited. This can't be undone.`,
+    ok:`Start Chapter ${n}`});
+  if(!ok||busy)return;
+  busy=true;
+  try{
+    const era=await DB.startNewChapter(cur);
+    DATA.eras[era.id]=era; DATA.activeSeasonNumber=1;
+  }catch(e){saveFailed(e);return;}
+  finally{busy=false;}
+  setView(liveId());
+  toast(`Chapter ${n} created`);
+}
+
 async function newSeason(){
   if(busy||!DATA)return;
   const n=DATA.activeSeasonNumber+1;
   const ok=await confirmSheet({title:`Start Season ${n}?`,
-    body:`Season ${n} becomes the current season of Chapter 2, and new sessions go into it. Season ${n-1} keeps its results. This can't be undone.`,
+    body:`Season ${n} becomes the current season of ${chapterName(liveId())}, and new sessions go into it. Season ${n-1} keeps its results. This can't be undone.`,
     ok:`Start Season ${n}`});
   if(!ok)return;
   busy=true;
   try{
     const se=await DB.startNewSeason(DATA.activeSeasonNumber);
-    era2().seasons.push(se); DATA.activeSeasonNumber=se.number;
+    liveEra().seasons.push(se); DATA.activeSeasonNumber=se.number;
   }catch(e){saveFailed(e);return;}
   finally{busy=false;}
-  setView('era-2');
+  setView(liveId());
   toast(`Season ${n} created`);
 }
 
@@ -813,14 +835,14 @@ function curSessions(){
   }
   return seasons[curSeason].sessions;
 }
-// Sessions can be edited/deleted in any Chapter 2 season (Chapter 1 and pooled views are read-only)...
-function canEdit(){return VIEW==='era-2' && !isAllTime();}
-// ...but new sessions are only added to the current Chapter 2 season.
+// Sessions can be edited/deleted in any season of the live chapter (archived chapters and pooled views are read-only)...
+function canEdit(){return VIEW===liveId() && !isAllTime();}
+// ...but new sessions are only added to the live chapter's current season.
 function isActiveSeason(){return canEdit() && seasons[curSeason].number===DATA.activeSeasonNumber;}
 function readOnlyMsg(){
   if(VIEW==='all')return 'All time shows every session ever (read-only).';
-  if(isAllTime())return `All seasons of ${VIEW==='era-1'?'Chapter 1':'Chapter 2'} is a read-only view.`;
-  if(VIEW==='era-1')return `Chapter 1 ${seasons[curSeason].name} is archived (read-only).`;
+  if(isAllTime())return `All seasons of ${chapterName(VIEW)} is a read-only view.`;
+  if(VIEW!==liveId())return `${chapterName(VIEW)} ${seasons[curSeason].name} is archived (read-only).`;
   return `${seasons[curSeason].name} isn't the current season.`;
 }
 function av(n,s=28,ring){const c=chipOf(n);return `<div class="av${ring?' ring':''}" style="width:${s}px;height:${s}px;font-size:${Math.round(s*.38)}px;background:${c.hex};color:${c.dark?'#1A1612':'#F4EFE6'}">${n.slice(0,2).toUpperCase()}</div>`;}
@@ -914,10 +936,10 @@ function renderMore(){
 }
 
 // ══════════════ RECENTLY DELETED ══════════════
-// Deleting a session only marks it deleted (db.js), so it can be brought back here. Chapter 2 only:
-// Chapter 1 is archived and can't be changed. Newest first.
+// Deleting a session only marks it deleted (db.js), so it can be brought back here. Live chapter only:
+// older chapters are archived and can't be changed. Newest first.
 function deletedList(){
-  return era2().seasons.flatMap(se=>(se.deleted||[]).map(s=>({s,se})))
+  return liveEra().seasons.flatMap(se=>(se.deleted||[]).map(s=>({s,se})))
     .sort((a,b)=>dayNum(b.s.date)-dayNum(a.s.date)||b.se.number-a.se.number||(b.s.seq||0)-(a.s.seq||0));
 }
 function renderDeleted(){
@@ -939,10 +961,10 @@ function renderDeleted(){
 }
 async function restoreSession(seasonId,id){
   if(busy)return;
-  const se=era2().seasons.find(x=>x.id===seasonId);const s=se&&(se.deleted||[]).find(x=>x.id===id);
+  const se=liveEra().seasons.find(x=>x.id===seasonId);const s=se&&(se.deleted||[]).find(x=>x.id===id);
   if(!s)return;
   const ok=await confirmSheet({title:`Restore ${s.name}?`,
-    body:`It goes back into Chapter 2 · ${se.name} (${s.date}) and counts in the standings, stats and awards again.`,ok:'Restore'});
+    body:`It goes back into ${chapterName(liveId())} · ${se.name} (${s.date}) and counts in the standings, stats and awards again.`,ok:'Restore'});
   if(!ok||busy)return;
   busy=true;
   try{await DB.restoreSession(se.id,s.id);}catch(e){saveFailed(e);return;}finally{busy=false;}
@@ -1072,11 +1094,11 @@ function openRules(){rulesFrom=TAB;goTab('rules');}
 async function openScorer(){
   if(!DATA)return;
   if(isActiveSeason()){goTab('scorer');return;}
-  const was=VIEW==='all'?'All time':`${VIEW==='era-1'?'Chapter 1':'Chapter 2'} · ${isAllTime()?'All seasons':seasons[curSeason].name}`;
+  const was=VIEW==='all'?'All time':`${chapterName(VIEW)} · ${isAllTime()?'All seasons':seasons[curSeason].name}`;
   const back={view:VIEW,season:curSeason,tab:TAB};
-  pointView('era-2');renderSeasonBar();goTab('scorer');
+  pointView(liveId());renderSeasonBar();goTab('scorer');
   const stay=await confirmSheet({title:'Adding to the current season',
-    body:`You were viewing ${was}. This session goes into the current season, Chapter 2 · ${seasons[curSeason].name}.`,
+    body:`You were viewing ${was}. This session goes into the current season, ${chapterName(liveId())} · ${seasons[curSeason].name}.`,
     ok:'Got it',cancel:'Go back',dismiss:true});
   if(stay)return;
   pointView(back.view);curSeason=back.season;renderSeasonBar();goTab(back.tab==='scorer'?'lb':back.tab);
@@ -1085,9 +1107,9 @@ function renderScorer(){
   const el=document.getElementById('pnl-scorer');
   if(!isActiveSeason()){
     // The pickers are hidden on this screen, so offer a one-tap jump back to the current season
-    const cur=era2().seasons.find(s=>s.number===DATA.activeSeasonNumber);
-    el.innerHTML=`<div class="card"><p class="note">${readOnlyMsg()} New sessions go into the current season, Chapter 2 ${cur?cur.name:''}.</p>
-      <button class="btn" onclick="setView('era-2')">Go to current season</button></div>`;
+    const cur=liveEra().seasons.find(s=>s.number===DATA.activeSeasonNumber);
+    el.innerHTML=`<div class="card"><p class="note">${readOnlyMsg()} New sessions go into the current season, ${chapterName(liveId())} ${cur?cur.name:''}.</p>
+      <button class="btn" onclick="setView(liveId())">Go to current season</button></div>`;
     return;
   }
   const quick=DATA.players.filter(p=>!scorerPlayers.includes(p));
@@ -1568,7 +1590,7 @@ function openPlayer(name){
 // "All time", "Chapter 1" or "C2 · S2": what the numbers on the page cover
 function scopeLabel(){
   if(VIEW==='all')return 'All time';
-  const c=VIEW==='era-1'?1:2;
+  const c=chapterOf(VIEW);
   return isAllTime()?`Chapter ${c}`:`C${c} · S${seasons[curSeason].number}`;
 }
 // Open Stats with just this player's line coloured

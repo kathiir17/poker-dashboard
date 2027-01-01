@@ -6,12 +6,15 @@ rules_version = '2';
 //
 // Summary
 //   • Anyone can read everything.
-//   • Era 1 ("Legacy") can never be written — not by the app, not by anyone with the link.
+//   • Only the live era (the one numbered config/app.activeEraNumber) can be written. Older eras
+//     are archived: nobody can write them, not the app, not anyone with the link.
 //     (Only the project owner, via the Firebase console or the admin key, bypasses rules.)
-//   • Era 2 sessions can be added and edited by anyone, if they have the right shape.
+//   • Live era sessions can be added and edited by anyone, if they have the right shape.
 //     Nobody can really delete one: the app "deletes" by setting deleted:true, so it can be restored.
-//   • A new Era 2 season must be numbered exactly one above the current one, and is created
+//   • A new season must be numbered exactly one above the current one, and is created
 //     together with the config/app update. Seasons can never be edited or deleted.
+//   • A new era must be numbered exactly one above the live one, and is created together with its
+//     Season 1 and the config/app update. Eras can never be edited or deleted.
 //   • Players can be added, never changed or deleted.
 //   • config/colours maps player names to chip colour ids: only palette ids, no two players sharing.
 //   • Anything not mentioned below is denied.
@@ -19,8 +22,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function activeSeasonNumber() {
-      return get(/databases/$(database)/documents/config/app).data.activeSeasonNumber;
+    function appBefore() {
+      return get(/databases/$(database)/documents/config/app).data;
+    }
+    function appAfter() {
+      return getAfter(/databases/$(database)/documents/config/app).data;
+    }
+    function liveEra() {
+      return 'era-' + string(appBefore().activeEraNumber);
     }
 
     // Shape of a session document. `deleted` is optional (true = hidden in the app).
@@ -39,31 +48,49 @@ service cloud.firestore {
       allow read: if true;
     }
 
-    // ── config/app: { activeSeasonNumber } ────────────────────────────────
-    // Only moves forward by one, and only when that new Era 2 season is
-    // being created in the same write.
+    // ── config/app: { activeEraNumber, activeSeasonNumber } ────────────────
+    // Two moves only, each together with creating what it points to:
+    //   new season:  same era, season number + 1
+    //   new chapter: era number + 1, back to season 1
     match /config/app {
-      allow update: if request.resource.data.keys().hasOnly(['activeSeasonNumber'])
-        && request.resource.data.activeSeasonNumber == resource.data.activeSeasonNumber + 1
-        && existsAfter(/databases/$(database)/documents/eras/era-2/seasons/$('s' + string(request.resource.data.activeSeasonNumber)));
+      allow update: if request.resource.data.keys().hasOnly(['activeEraNumber', 'activeSeasonNumber'])
+        && ((request.resource.data.activeEraNumber == resource.data.activeEraNumber
+              && request.resource.data.activeSeasonNumber == resource.data.activeSeasonNumber + 1)
+          || (request.resource.data.activeEraNumber == resource.data.activeEraNumber + 1
+              && request.resource.data.activeSeasonNumber == 1
+              && existsAfter(/databases/$(database)/documents/eras/$('era-' + string(request.resource.data.activeEraNumber)))))
+        && existsAfter(/databases/$(database)/documents/eras/$('era-' + string(request.resource.data.activeEraNumber))/seasons/$('s' + string(request.resource.data.activeSeasonNumber)));
+    }
+
+    // ── Eras (chapters) ───────────────────────────────────────────────────
+    match /eras/{eraId} {
+      allow create: if request.resource.data.keys().hasOnly(['name', 'number'])
+        && request.resource.data.number is int
+        && request.resource.data.number == appBefore().activeEraNumber + 1
+        && eraId == 'era-' + string(request.resource.data.number)
+        && request.resource.data.name == 'Era ' + string(request.resource.data.number)
+        && appAfter().activeEraNumber == request.resource.data.number;
     }
 
     // ── Seasons ───────────────────────────────────────────────────────────
+    // A new season is only ever the one config/app points to after this same write, and
+    // config/app must be moving (a season that is already current can't be created again).
     match /eras/{eraId}/seasons/{seasonId} {
-      allow create: if eraId == 'era-2'
-        && request.resource.data.keys().hasOnly(['name', 'number', 'system'])
+      allow create: if request.resource.data.keys().hasOnly(['name', 'number', 'system'])
         && request.resource.data.number is int
-        && request.resource.data.number == activeSeasonNumber() + 1
         && seasonId == 's' + string(request.resource.data.number)
         && request.resource.data.name is string
         && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
         && request.resource.data.system == 'pnl'
-        && getAfter(/databases/$(database)/documents/config/app).data.activeSeasonNumber == request.resource.data.number;
+        && eraId == 'era-' + string(appAfter().activeEraNumber)
+        && request.resource.data.number == appAfter().activeSeasonNumber
+        && (appAfter().activeEraNumber != appBefore().activeEraNumber
+            || appAfter().activeSeasonNumber != appBefore().activeSeasonNumber);
 
-      // ── Sessions: Era 2 only ────────────────────────────────────────────
+      // ── Sessions: live era only ────────────────────────────────────────────
       match /sessions/{sessionId} {
-        allow create, update: if eraId == 'era-2'
-          && exists(/databases/$(database)/documents/eras/era-2/seasons/$(seasonId))
+        allow create, update: if eraId == liveEra()
+          && exists(/databases/$(database)/documents/eras/$(liveEra())/seasons/$(seasonId))
           && validSession(request.resource.data);
         // no `allow delete`: sessions are only ever marked deleted, never removed
       }

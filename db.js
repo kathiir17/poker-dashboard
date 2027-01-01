@@ -6,9 +6,9 @@
 // event once loaded.
 //
 // Firestore layout (see firestore.rules for who may write what):
-//   config/app                                { activeSeasonNumber }
+//   config/app                                { activeEraNumber, activeSeasonNumber }  (the rules use these)
 //   config/colours                            { colours: { playerName: colourId } }  chip colour per player
-//   eras/{eraId}                              { name, number }          era-1 = Legacy, era-2 = current
+//   eras/{eraId}                              { name, number }          the highest number is the live chapter, the rest are archived
 //   eras/{eraId}/seasons/s{n}                 { name, number, system }  system: leftover field, not used by
 //                                             the app; firestore.rules still require "pnl" on new seasons
 //   eras/{eraId}/seasons/s{n}/sessions/{id}   { seq, name, date, results:[{player,buyin,final}], deleted? }
@@ -31,7 +31,7 @@ const firebaseConfig = {
 };
 
 const db = getFirestore(initializeApp(firebaseConfig));
-const LIVE_ERA = "era-2"; // the only era the app ever writes to
+let LIVE_ERA = null; // the newest era, set by loadAll(): the only one the app ever writes to
 
 // ── Reads ────────────────────────────────────────────────────────────────
 
@@ -64,18 +64,27 @@ async function loadEra(eraId) {
   return { id: eraId, ...eraSnap.data(), seasons };
 }
 
+// Every era, oldest first, as { "era-1": {...}, "era-2": {...}, … }. The newest becomes the live one.
+async function loadEras() {
+  const snap = await getDocs(collection(db, "eras"));
+  const ids = snap.docs.sort((a, b) => a.data().number - b.data().number).map(d => d.id);
+  if (!ids.length) throw new Error("No eras found in Firestore");
+  const eras = await Promise.all(ids.map(loadEra));
+  LIVE_ERA = ids.at(-1);
+  return Object.fromEntries(ids.map((id, i) => [id, eras[i]]));
+}
+
 // Everything the app needs at start-up.
 async function loadAll() {
-  const [cfgSnap, legacy, live, players, coloursSnap] = await Promise.all([
+  const [cfgSnap, eras, players, coloursSnap] = await Promise.all([
     getDoc(doc(db, "config", "app")),
-    loadEra("era-1"),
-    loadEra(LIVE_ERA),
+    loadEras(),
     loadPlayers(),
     getDoc(doc(db, "config", "colours")),
   ]);
   if (!cfgSnap.exists()) throw new Error("config/app not found in Firestore");
   const colours = coloursSnap.exists() ? (coloursSnap.data().colours || {}) : {};
-  return { activeSeasonNumber: cfgSnap.data().activeSeasonNumber, eras: { "era-1": legacy, [LIVE_ERA]: live }, players, colours };
+  return { activeSeasonNumber: cfgSnap.data().activeSeasonNumber, eras, players, colours };
 }
 
 async function loadPlayers() {
@@ -83,9 +92,9 @@ async function loadPlayers() {
   return snap.docs.map(d => d.id).sort((a, b) => a.localeCompare(b));
 }
 
-// ── Writes (Era 2 only) ──────────────────────────────────────────────────
+// ── Writes (live era only) ──────────────────────────────────────────────────
 
-// Add (no session.id) or overwrite (session.id set) a session in an Era 2 season.
+// Add (no session.id) or overwrite (session.id set) a session in a season of the live era.
 // Also records any new player names, and if `colours` is given saves the full
 // player→colour map in the same write (used when a new player joins). Returns the session's id.
 async function saveSession(seasonId, session, colours) {
@@ -121,7 +130,7 @@ async function saveColours(colours) {
   await setDoc(doc(db, "config", "colours"), { colours });
 }
 
-// Start Era 2 season number currentNumber+1 and make it the active one, in one atomic write.
+// Start the live era's season number currentNumber+1 and make it the active one, in one atomic write.
 async function startNewSeason(currentNumber) {
   const number = currentNumber + 1;
   const season = { name: `Season ${number}`, number, system: "pnl" };
@@ -132,5 +141,20 @@ async function startNewSeason(currentNumber) {
   return { id: `s${number}`, ...season, sessions: [], deleted: [] };
 }
 
-window.DB = { loadAll, loadEra, loadSeason, loadPlayers, saveSession, deleteSession, restoreSession, startNewSeason, saveColours };
+// Start era number currentNumber+1 with an empty Season 1 and make it the live one, in one atomic
+// write. The era before it can't be written to any more (firestore.rules).
+async function startNewChapter(currentNumber) {
+  const number = currentNumber + 1, id = `era-${number}`;
+  const era = { name: `Era ${number}`, number };
+  const season = { name: "Season 1", number: 1, system: "pnl" };
+  const batch = writeBatch(db);
+  batch.set(doc(db, "eras", id), era);
+  batch.set(doc(db, "eras", id, "seasons", "s1"), season);
+  batch.update(doc(db, "config", "app"), { activeEraNumber: number, activeSeasonNumber: 1 });
+  await batch.commit();
+  LIVE_ERA = id;
+  return { id, ...era, seasons: [{ id: "s1", ...season, sessions: [], deleted: [] }] };
+}
+
+window.DB = { loadAll, loadEra, loadSeason, loadPlayers, saveSession, deleteSession, restoreSession, startNewSeason, startNewChapter, saveColours };
 window.dispatchEvent(new Event("db-ready"));

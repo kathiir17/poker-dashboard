@@ -5,7 +5,7 @@
 // Most functions take a list of sessions from selectSessions(), so the same code works for one
 // season, a whole chapter, or All time. Each session in that list looks like:
 //   {id, seq, name, date:"DD/MM/YYYY", results:[{player, buyin, final}],
-//    chapter:1|2, season:<number>, seasonName:"Season 2", t:<day number>, order:<0,1,2…>}
+//    chapter:<number>, season:<number>, seasonName:"Season 2", t:<day number>, order:<0,1,2…>}
 
 const K=3;   // shrinkage: score = total PnL ÷ (sessions played + K)
 const EPS=0.004;   // amounts closer than this (under half a penny) count as equal
@@ -16,14 +16,19 @@ function pnl(r){return Math.round((r.final-r.buyin)*100)/100;}
 // "DD/MM/YYYY" → whole days since 1970 (for date order and chart spacing)
 function dayNum(date){const [d,m,y]=date.split('/').map(Number);return Math.round(Date.UTC(y,m-1,d)/864e5);}
 
+// Chapters are stored as 'era-1', 'era-2', 'era-3'… The newest one is live; the rest are archived.
+const chapterOf=eraId=>+eraId.slice(4);   // 'era-3' → 3
+const eraIds=data=>Object.keys(data.eras).sort((a,b)=>chapterOf(a)-chapterOf(b));   // oldest first
+const liveEraId=data=>eraIds(data).at(-1);
+
 // Sessions for a selection, oldest first, each tagged with its chapter and season.
-//   view: 'era-1' | 'era-2' | 'all'    seasonNumber: a season's number, or -1 for all seasons
+//   view: 'era-1' | 'era-2' | … | 'all'    seasonNumber: a season's number, or -1 for all seasons
 // Order: date, then chapter, season, and the order sessions were added (seq).
 function selectSessions(data,view,seasonNumber){
-  const eras=view==='all'?['era-1','era-2']:[view];
+  const eras=view==='all'?eraIds(data):[view];
   const out=[];
   eras.forEach(eraId=>{
-    const chapter=eraId==='era-1'?1:2;
+    const chapter=chapterOf(eraId);
     data.eras[eraId].seasons.forEach(se=>{
       if(seasonNumber!==-1&&se.number!==seasonNumber)return;
       se.sessions.forEach(s=>out.push({...s,chapter,season:se.number,seasonName:se.name,t:dayNum(s.date)}));
@@ -130,7 +135,7 @@ function headlines(sessions){
 
 // ══════════════ AWARDS ══════════════
 // Worked out per season from the results; never entered by hand. A season's awards are locked once
-// a newer season exists; the current (newest) season's are "leading" and can still change.
+// a newer season or chapter exists; the current (newest) season's are "leading" and can still change.
 // Ties: everyone tied gets the award.
 //
 // Each award: {type, chapter, season, seasonName, players:[names], value, status:'locked'|'leading', ...extra}
@@ -150,10 +155,10 @@ const AWARD_TYPES=['champion','runnerUp','third','loser','donation','fullHouse',
 function seasonAwards(data,eraId,seasonNumber){
   const ss=selectSessions(data,eraId,seasonNumber);
   if(!ss.length)return [];
-  const chapter=eraId==='era-1'?1:2;
-  const era2=data.eras['era-2'].seasons;
-  const newest=era2.length?era2.reduce((a,b)=>b.number>a.number?b:a).number:null;
-  const status=chapter===2&&seasonNumber===newest?'leading':'locked';
+  const chapter=chapterOf(eraId);
+  const live=data.eras[liveEraId(data)].seasons;
+  const newest=live.length?live.reduce((a,b)=>b.number>a.number?b:a).number:null;
+  const status=eraId===liveEraId(data)&&seasonNumber===newest?'leading':'locked';
   const seasonName=data.eras[eraId].seasons.find(s=>s.number===seasonNumber).name;
   const out=[];
   const give=(type,players,value,extra={})=>{if(players.length)out.push({type,chapter,season:seasonNumber,seasonName,players,value,status,...extra});};
@@ -201,7 +206,7 @@ function seasonAwards(data,eraId,seasonNumber){
 // Every award in every season, newest season first (then in AWARD_TYPES order)
 function allAwards(data){
   const out=[];
-  ['era-2','era-1'].forEach(eraId=>{
+  eraIds(data).reverse().forEach(eraId=>{
     [...data.eras[eraId].seasons].sort((a,b)=>b.number-a.number).forEach(se=>out.push(...seasonAwards(data,eraId,se.number)));
   });
   return out;
