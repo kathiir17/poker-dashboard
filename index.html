@@ -928,7 +928,6 @@ function renderMore(){
     <button class="list-btn" onclick="openRivalAnalysis()"><span class="ic">${icon('users')}</span>Rival analysis<span class="chev">${icon('right')}</span></button>
     <button class="list-btn" onclick="openRules()"><span class="ic">${icon('book')}</span>Rules and scoring<span class="chev">${icon('right')}</span></button>
     <button class="list-btn" onclick="houseOpen=new Set();goTab('house')"><span class="ic">${icon('spade')}</span>House rules<span class="chev">${icon('right')}</span></button>
-    <button class="list-btn" onclick="location.href='kdot.html'"><span class="ic">${icon('spade')}</span>Kdot session tracking<span class="chev">${icon('right')}</span></button>
     <button class="list-btn" onclick="goTab('deleted')"><span class="ic">${icon('trash')}</span>Recently deleted<span class="chev">${icon('right')}</span></button>
     <button class="list-btn" onclick="moreA2hsOpen=!moreA2hsOpen;renderMore()" aria-expanded="${moreA2hsOpen}"><span class="ic">${icon('phone')}</span>Add to Home Screen<span class="chev">${icon(moreA2hsOpen?'open':'right')}</span></button>
     ${moreA2hsOpen?`<div class="inset prose" style="margin:0 0 14px;font-size:13px">${isInstalled()?'You’re already using the home-screen app.':A2HS_STEPS+' On Android, use the browser menu and choose <strong>Install app</strong>.'}</div>`:''}
