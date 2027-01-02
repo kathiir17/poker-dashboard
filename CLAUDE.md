@@ -15,6 +15,17 @@ A poker night dashboard for the Sivanehru family and friends: leaderboard, sessi
 - **Run locally:** `python3 -m http.server 8000` in the repo, then open http://localhost:8000 (`db.js` is an ES module, which browsers block from `file://`). It talks to the live Firestore database even when run locally — saving or deleting a session locally changes real data.
 - **Deploy:** GitHub Pages serves `main` at the repo root → https://kathiir17.github.io/poker-dashboard/. **Pushing to `main` publishes immediately**, so verify changes locally before pushing.
 
+## Release
+
+Used by `/release`.
+- **Tests:** open http://localhost:8000/test.html and check every line passes (read-only, uses live data).
+- **Try it:** http://localhost:8000, or `http://<mac-ip>:8000` on a phone. This is the LIVE database: saving or deleting changes real data.
+- **Before shipping:** if `firestore.rules` changed, publish the rules before pushing the code (ask first).
+- **Ship:** once Kathiir OKs it locally, commit and push to `main` together. Pushing publishes.
+- **Check it's live:** https://kathiir17.github.io/poker-dashboard/ shows the change (Pages takes a minute or two).
+
+Ideas and what's next are private: `~/code/ideas/poker-dashboard.md`.
+
 ## Architecture (`index.html`)
 
 The `<script>` is divided into sections marked with `// ══════ NAME ══════` banners.
@@ -23,7 +34,7 @@ The `<script>` is divided into sections marked with `// ══════ NAME 
 
 **Firestore layout.** `config/app {activeEraNumber, activeSeasonNumber}` · `config/colours {colours:{playerName: colourId}}` · `eras/{era-1|era-2|era-3}` · `eras/{era}/seasons/s{n} {name, number, system}` (`system` is a leftover the app ignores; `firestore.rules` still require `"pnl"` on new seasons) · `.../sessions/{id} {seq, name, date:"DD/MM/YYYY", results:[{player, buyin, final}], deleted?}` (sessions are never removed: "Delete" sets `deleted:true`; `loadEra` puts them in each season's `deleted` list and More → Recently deleted restores them) · `players/{name}`. Money is in £. The newest era is live and the rest are archived, read-only (`liveEraId()` in `stats.js`; Era 1 is the pre-November 2026 data, Era 3 began with the 29/12/2026 session). **On screen they are called "Chapter 1", "Chapter 2"…** (all pooled is "All time" in the Chapter picker); the ids `era-1`… are internal only. Chapter picker → New chapter (`newChapter()` / `DB.startNewChapter`) creates the next era with an empty Season 1 and archives the one before.
 
-**Security rules** live in `firestore.rules` and are applied by pasting into the Firebase console (Firestore → Rules → Publish); they are not deployed from the repo. They make archived eras unwritable, let anyone add/edit the live era's sessions (shape-checked, no real deletes), only allow a new season numbered active+1 or a new era numbered live+1 (starting at Season 1), make players add-only, and only allow palette colour ids in `config/colours` with no colour used twice. The app's client-side checks (DD/MM/YYYY date, 2–20 players, name ≤60) mirror them.
+**Security rules** live in `firestore.rules` and are published with `firebase deploy --only firestore:rules` (ask first; compare with live first using `python3 ~/.claude/skills/checkup/live_rules.py .`). Pushing to `main` does not publish them. They make archived eras unwritable, let anyone add/edit the live era's sessions (shape-checked, no real deletes), only allow a new season numbered active+1 or a new era numbered live+1 (starting at Season 1), make players add-only, and only allow palette colour ids in `config/colours` with no colour used twice. The app's client-side checks (DD/MM/YYYY date, 2–20 players, name ≤60) mirror them.
 
 **Admin key.** `~/code/secrets/poker-admin-key.json` (bypasses the security rules) — never copy it into the repo or print it.
 
